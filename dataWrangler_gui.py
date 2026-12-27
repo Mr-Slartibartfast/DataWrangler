@@ -431,3 +431,116 @@ class DataWranglerApp(tk.Tk):
             self.show_table()
             self._status(f"{len(self.df)} rows match. Use 'Reset to original data' to restore all rows.")
 
+        def sort_rows(self):
+            self._require_data()
+            dialog = FormDialog(self, "Sort rows", [
+                choice_field("col", "Sort By", list(self.df.columns)),
+                choice_field("order", "Order", ["Ascending", "Descending"]),
+                ])
+            if not dialog.result:
+                return
+            self.df = self.df.sort_values(by=dialog.result["col"], ascending=dialog.result["order"] == "Ascending")
+            self.show_table()
+
+        def aggregate(self):
+            self._require_data()
+            num = self._numeric_cols()
+            dialog = FormDialog(self, "Group and aggregate", [
+                choice_field("group", "Group by", list(self.df.columns)),
+                choice_field("value", "Value to aggregate", num),
+                choice_field("agg", "Calculation", ["sum", "mean", "count", "min", "max", "median"]),
+                ])
+            if not dialog.result:
+                return
+            group, value, agg = (dialog.result[k] for k in ("group", "value", "agg"))
+            result = self.df.groupby(group)
+            value.agg(agg).sort_values(ascending=False)
+            self.show_text(f"{agg} of '{value}' by '{group}':\n\n{result.to_string()}")
+
+        # visualize
+
+        def visualization(self):
+            self._require_data()
+            kind = self._choose("Chart type", "Choose a chart type:", [
+                "Histogram", "Bar chart", "Line chart", "Scatter plot", "Box plot",
+                ])
+            if not kind:
+                return
+
+            all_cols = list(self.df.columns)
+            num = self._numeric_cols()
+
+            if kind == "Histogram":
+                fields = [choice_field("col", "Numeric column", num),
+                      text_field("bins", "Number of bins", "20"),
+                      text_field("title", "Title (optional)")]
+            elif kind == "Bar chart":
+                fields = [choice_field("cat", "Category column", all_cols),
+                      choice_field("val", "Numeric column to total", num),
+                      text_field("title", "Title (optional)")]
+            elif kind == "Line chart":
+                fields = [choice_field("x", "X-axis (e.g. date or order)", all_cols),
+                      choice_field("y", "Y-axis (numeric)", num),
+                      text_field("title", "Title (optional)")]
+            elif kind == "Scatter plot":
+                fields = [choice_field("x", "X-axis (numeric)", num),
+                      choice_field("y", "Y-axis (numeric)", num),
+                      text_field("title", "Title (optional)")]
+            else:  # Box plot
+                fields = [choice_field("col", "Numeric column", num),
+                      text_field("title", "Title (optional)")]
+            
+            dialog = FormDialog(self, kind, fields)
+            if not dialog.result:
+                return
+            p = dialog.result
+
+            fig = Figure(figsize=(9, 5.5), dpi=100)
+            ax = fig.add_subplot(111)
+
+            if kind == "Histogram":
+                bins = int(p["bins"] or 20)
+                self.df[p["col"]].dropna().plot(kind="hist", bins=bins, ax=ax, edgecolor="black")
+                ax.set_xlabel(p["col"])
+                default_title = f"Distribution of {p['col']}"
+            
+            elif kind == "Bar chart":
+                totals = (self.df.groupby(p["cat"])[p["val"]].sum()
+                          .sort_values(ascending=False).head(15))
+                totals.plot(kind="bar", ax=ax)
+                ax.set_xlabel(p["cat"])
+                ax.set_ylabel(f"Total {p['val']}")
+                default_title = f"Total {p['val']} by {p["cat"]} (top 15)"
+
+            elif kind == "Line chart":
+                data = self.df[[p["x"], p["y"]]].dropna().sort_values(by=p["x"])
+                ax.plot(data[p["x"]].astypes(str), data[p["y"]], marker="o")
+                ax.tick_params(axis="x", rotation=45)
+                ax.set_xlabel(p["x"])
+                ax.set_ylabel(p["y"])
+                default_title = f"{p['y']} over {p['x']}"
+
+            elif kind == "Scatter plot":
+                data = self.df[[p["x"], p["y"]]].dropna()
+                ax.scatter(data[p["x"]], data[p["y"]], alpha=0.7)
+                ax.set_xlabel(p["x"])
+                ax.set_ylabel(p["y"])
+                default_title = f"{p['y']} vs {p['x']}"
+
+            else: # box plot
+                self.df[[p["col"]]].dropna().plot(kind="box", ax=ax)
+                ax.set_ylabel(p["col"])
+                default_title = f"Spread of {p['col']}"
+
+            ax.set_title(p.get("title") or default_title)
+            ax.grid(alpha=0.3)
+            fig.tight_layout()
+            self._show_chart(fig)
+
+    if __name__ == "__main__":
+        DataWranglerApp().mainloop()
+
+
+
+
+
